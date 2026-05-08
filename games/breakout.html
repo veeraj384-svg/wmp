@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Breakout — NEXUS GAMES</title>
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    canvas { display:block; cursor:none; }
+    #gameCanvas { background:#050510; }
+  </style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+
+<nav class="navbar">
+  <a href="../index.html" class="back-link">← HUB</a>
+  <div class="nav-logo">NEXUS<span class="logo-accent">GAMES</span></div>
+  <div style="width:80px"></div>
+</nav>
+
+<main class="game-page">
+  <h1 class="game-title" style="color:var(--orange);text-shadow:0 0 20px var(--orange)">🏓 BREAKOUT</h1>
+
+  <div class="score-bar">
+    <div class="score-item">
+      <span class="score-lbl">Score</span>
+      <span class="score-val" id="score" style="color:var(--orange)">0</span>
+    </div>
+    <div class="score-item">
+      <span class="score-lbl">Level</span>
+      <span class="score-val" id="level" style="color:var(--purple)">1</span>
+    </div>
+    <div class="score-item">
+      <span class="score-lbl">Lives</span>
+      <span class="score-val" id="lives" style="color:var(--red)">❤️❤️❤️</span>
+    </div>
+    <div class="score-item">
+      <span class="score-lbl">Best</span>
+      <span class="score-val" id="best" style="color:var(--gold)">0</span>
+    </div>
+  </div>
+
+  <div class="canvas-wrap" style="border-color:rgba(249,115,22,.3);box-shadow:0 0 60px rgba(249,115,22,.12)">
+    <canvas id="gameCanvas" width="480" height="560"></canvas>
+    <div class="overlay" id="overlay">
+      <h2 style="color:var(--orange)">BREAKOUT</h2>
+      <p>Move mouse or ←→ to control paddle</p>
+      <button class="game-btn" id="startBtn">START GAME</button>
+    </div>
+  </div>
+
+  <div class="ctrl-hint">
+    <span class="key">Mouse</span> or <span class="key">←→</span> move paddle &nbsp;
+    <span class="key">Space</span> launch ball
+  </div>
+</main>
+
+<script>
+// ── Background ─────────────────────────────────────────────────────────────
+const bg=document.getElementById('bgCanvas');const bx=bg.getContext('2d');
+function rb(){bg.width=innerWidth;bg.height=innerHeight;}rb();window.addEventListener('resize',rb);
+const st=Array.from({length:80},()=>({x:Math.random()*bg.width,y:Math.random()*bg.height,r:Math.random()+.2,o:Math.random()*.35+.07}));
+(function ab(){bx.clearRect(0,0,bg.width,bg.height);st.forEach(s=>{bx.beginPath();bx.arc(s.x,s.y,s.r,0,Math.PI*2);bx.fillStyle=`rgba(255,255,255,${s.o})`;bx.fill();});requestAnimationFrame(ab);})();
+
+// ── Breakout ──────────────────────────────────────────────────────────────
+const C=document.getElementById('gameCanvas');
+const ctx=C.getContext('2d');
+const W=C.width, H=C.height;
+
+const BRICK_ROWS=5, BRICK_COLS=10;
+const BRICK_W=(W-20)/BRICK_COLS, BRICK_H=22, BRICK_GAP=3;
+const BRICK_COLORS=['#ef4444','#f97316','#f59e0b','#10b981','#06b6d4','#8b5cf6','#ec4899'];
+
+let paddle,balls,bricks,score,best,lives,level,running,launching,particles,powerups,trail,af;
+
+function initGame(lv){
+  level=lv||1;
+  if(!lv){score=0;lives=3;}
+  best=parseInt(localStorage.getItem('breakBest')||'0');
+  const pw=100-level*5; // paddle shrinks each level
+  paddle={x:W/2-pw/2,y:H-40,w:Math.max(pw,50),h:14,speed:7,color:'#8b5cf6'};
+  balls=[{x:paddle.x+paddle.w/2,y:paddle.y-12,r:8,vx:0,vy:0,active:false}];
+  bricks=[];
+  for(let r=0;r<BRICK_ROWS;r++)
+    for(let c=0;c<BRICK_COLS;c++){
+      const hits=level>=3&&r===0?2:1;
+      bricks.push({
+        x:10+c*(BRICK_W+BRICK_GAP),
+        y:60+r*(BRICK_H+BRICK_GAP),
+        w:BRICK_W-BRICK_GAP, h:BRICK_H-BRICK_GAP,
+        color:BRICK_COLORS[(r+c)%BRICK_COLORS.length],
+        hits,maxHits:hits,alive:true
+      });
+    }
+  particles=[]; powerups=[]; trail=[];
+  launching=true;
+  updateUI();
+}
+
+function launchBall(){
+  if(!launching)return;
+  const b=balls[0];
+  b.x=paddle.x+paddle.w/2; b.y=paddle.y-12;
+  const spd=3.5+level*.35;
+  const ang=(-Math.PI/2)+(Math.random()-.5)*.8;
+  b.vx=Math.cos(ang)*spd; b.vy=Math.sin(ang)*spd;
+  b.active=true; launching=false;
+}
+
+function spawnParticles(x,y,color){
+  for(let i=0;i<10;i++)
+    particles.push({x,y,vx:(Math.random()-.5)*5,vy:(Math.random()-1)*4,r:Math.random()*3+1,alpha:1,color});
+}
+
+function spawnPowerup(x,y){
+  if(Math.random()>.35)return;
+  const types=['wide','multi','fast'];
+  powerups.push({x,y,vy:2,w:28,h:14,type:types[Math.floor(Math.random()*types.length)],alpha:1});
+}
+
+const POWER_COLORS={wide:'#06b6d4',multi:'#f59e0b',fast:'#ec4899'};
+
+function applyPowerup(type){
+  if(type==='wide') paddle.w=Math.min(paddle.w+28,180);
+  if(type==='multi'&&balls.length<5){
+    const src=balls[0];
+    balls.push({x:src.x,y:src.y,r:src.r,vx:-src.vx,vy:src.vy,active:true});
+  }
+  if(type==='fast') balls.forEach(b=>{b.vx*=1.15;b.vy*=1.15;});
+}
+
+function tick(){
+  if(!running)return;
+  update(); render(); af=requestAnimationFrame(tick);
+}
+
+function update(){
+  // auto-stick ball to paddle before launch
+  if(launching){
+    balls[0].x=paddle.x+paddle.w/2;
+    balls[0].y=paddle.y-12;
+  }
+
+  // paddle keyboard
+  if(keys['ArrowLeft']&&paddle.x>0) paddle.x-=paddle.speed;
+  if(keys['ArrowRight']&&paddle.x+paddle.w<W) paddle.x+=paddle.speed;
+  paddle.x=Math.max(0,Math.min(W-paddle.w,paddle.x));
+
+  // balls
+  for(let bi=balls.length-1;bi>=0;bi--){
+    const b=balls[bi];
+    if(!b.active) continue;
+    // trail
+    trail.push({x:b.x,y:b.y,alpha:.6,r:b.r*.7,color:'rgba(139,92,246,'});
+    if(trail.length>20) trail.shift();
+
+    b.x+=b.vx; b.y+=b.vy;
+    // walls
+    if(b.x-b.r<0){b.x=b.r;b.vx=Math.abs(b.vx);}
+    if(b.x+b.r>W){b.x=W-b.r;b.vx=-Math.abs(b.vx);}
+    if(b.y-b.r<0){b.y=b.r;b.vy=Math.abs(b.vy);}
+    // paddle
+    if(b.vy>0&&b.y+b.r>=paddle.y&&b.y-b.r<=paddle.y+paddle.h&&b.x>=paddle.x&&b.x<=paddle.x+paddle.w){
+      b.vy=-Math.abs(b.vy);
+      const hit=(b.x-paddle.x)/paddle.w-.5; // -0.5..0.5
+      b.vx=hit*10;
+      const spd=Math.hypot(b.vx,b.vy);
+      const max=8+level*.5;
+      if(spd>max){b.vx=b.vx/spd*max;b.vy=b.vy/spd*max;}
+    }
+    // fell
+    if(b.y-b.r>H){ balls.splice(bi,1); }
+    // bricks
+    for(let i=bricks.length-1;i>=0;i--){
+      const br=bricks[i];
+      if(!br.alive) continue;
+      if(b.x+b.r>br.x&&b.x-b.r<br.x+br.w&&b.y+b.r>br.y&&b.y-b.r<br.y+br.h){
+        br.hits--;
+        if(br.hits<=0){
+          br.alive=false;
+          spawnParticles(br.x+br.w/2,br.y+br.h/2,br.color);
+          spawnPowerup(br.x+br.w/2,br.y+br.h/2);
+          score+=10*level;
+          if(score>best){best=score;localStorage.setItem('breakBest',best);}
+          updateUI();
+        }
+        // reflect
+        const oc=(b.y+b.r>br.y&&b.y-b.r<br.y+br.h);
+        const ic=(b.x+b.r>br.x&&b.x-b.r<br.x+br.w);
+        const overlapX=Math.min(b.x+b.r-br.x, br.x+br.w-(b.x-b.r));
+        const overlapY=Math.min(b.y+b.r-br.y, br.y+br.h-(b.y-b.r));
+        if(overlapX<overlapY) b.vx=-b.vx;
+        else b.vy=-b.vy;
+        break;
+      }
+    }
+  }
+
+  // no balls left
+  if(balls.length===0){
+    lives--;
+    updateUI();
+    if(lives<=0){ endGame(false); return; }
+    balls=[{x:paddle.x+paddle.w/2,y:paddle.y-12,r:8,vx:0,vy:0,active:false}];
+    launching=true;
+  }
+
+  // level clear
+  if(bricks.every(br=>!br.alive)){
+    running=false; cancelAnimationFrame(af);
+    setTimeout(()=>{ initGame(level+1); running=true; tick(); },600);
+    return;
+  }
+
+  // powerups
+  for(let i=powerups.length-1;i>=0;i--){
+    const p=powerups[i];
+    p.y+=p.vy; p.alpha-=.005;
+    if(p.alpha<=0||p.y>H){ powerups.splice(i,1); continue; }
+    if(p.y+p.h>=paddle.y&&p.y<=paddle.y+paddle.h&&p.x>=paddle.x&&p.x<=paddle.x+paddle.w){
+      applyPowerup(p.type); powerups.splice(i,1);
+    }
+  }
+
+  // particles
+  particles.forEach(p=>{ p.x+=p.vx; p.y+=p.vy; p.vy+=.1; p.alpha-=.04; });
+  particles=particles.filter(p=>p.alpha>0);
+  trail.forEach(t=>t.alpha-=.08);
+  trail=trail.filter(t=>t.alpha>0);
+}
+
+function render(){
+  ctx.fillStyle='#050510'; ctx.fillRect(0,0,W,H);
+  // grid
+  ctx.strokeStyle='rgba(255,255,255,0.025)'; ctx.lineWidth=.5;
+  for(let x=0;x<W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+
+  // bricks
+  bricks.forEach(br=>{
+    if(!br.alive) return;
+    const dim=br.hits<br.maxHits?.55:1;
+    ctx.globalAlpha=dim;
+    ctx.fillStyle=br.color;
+    ctx.shadowColor=br.color; ctx.shadowBlur=8;
+    ctx.beginPath(); ctx.roundRect(br.x,br.y,br.w,br.h,5); ctx.fill();
+    if(br.maxHits>1){
+      ctx.fillStyle='rgba(255,255,255,.15)';
+      ctx.beginPath(); ctx.roundRect(br.x+2,br.y+2,br.w-4,8,3); ctx.fill();
+    }
+    ctx.shadowBlur=0; ctx.globalAlpha=1;
+  });
+
+  // trail
+  trail.forEach(t=>{
+    ctx.beginPath(); ctx.arc(t.x,t.y,t.r,0,Math.PI*2);
+    ctx.fillStyle=t.color+t.alpha+')'; ctx.fill();
+  });
+
+  // balls
+  balls.forEach(b=>{
+    ctx.shadowColor='#8b5cf6'; ctx.shadowBlur=20;
+    ctx.fillStyle='#c4b5fd';
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.7)';
+    ctx.beginPath(); ctx.arc(b.x-2,b.y-2,b.r*.4,0,Math.PI*2); ctx.fill();
+    ctx.shadowBlur=0;
+  });
+
+  // paddle
+  ctx.shadowColor='#8b5cf6'; ctx.shadowBlur=20;
+  const pg=ctx.createLinearGradient(paddle.x,paddle.y,paddle.x+paddle.w,paddle.y);
+  pg.addColorStop(0,'#7c3aed'); pg.addColorStop(.5,'#a78bfa'); pg.addColorStop(1,'#7c3aed');
+  ctx.fillStyle=pg;
+  ctx.beginPath(); ctx.roundRect(paddle.x,paddle.y,paddle.w,paddle.h,7); ctx.fill();
+  ctx.shadowBlur=0;
+
+  // powerups
+  powerups.forEach(p=>{
+    ctx.globalAlpha=p.alpha;
+    ctx.fillStyle=POWER_COLORS[p.type]+'33';
+    ctx.strokeStyle=POWER_COLORS[p.type];
+    ctx.lineWidth=1.5; ctx.shadowColor=POWER_COLORS[p.type]; ctx.shadowBlur=10;
+    ctx.beginPath(); ctx.roundRect(p.x-p.w/2,p.y,p.w,p.h,6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=POWER_COLORS[p.type];
+    ctx.font='bold 8px "Orbitron"'; ctx.textAlign='center';
+    const labels={wide:'WIDE',multi:'×2',fast:'FAST'};
+    ctx.fillText(labels[p.type],p.x,p.y+10);
+    ctx.shadowBlur=0; ctx.globalAlpha=1;
+  });
+
+  // particles
+  particles.forEach(p=>{
+    ctx.globalAlpha=p.alpha;
+    ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=1;
+  });
+}
+
+function endGame(won){
+  running=false; cancelAnimationFrame(af);
+  const ov=document.getElementById('overlay');
+  if(won){
+    ov.innerHTML=`<h2 style="color:var(--green)">YOU WIN! 🏆</h2><p style="color:rgba(255,255,255,.5)">Score: ${score}</p><button class="game-btn" id="startBtn">PLAY AGAIN</button>`;
+  }else{
+    ov.innerHTML=`<h2 style="color:var(--red)">GAME OVER</h2><p style="color:rgba(255,255,255,.5)">Score: ${score} | Best: ${best}</p><button class="game-btn" id="startBtn">PLAY AGAIN</button>`;
+  }
+  ov.style.display='flex';
+  document.getElementById('startBtn').onclick=startGame;
+}
+
+function updateUI(){
+  document.getElementById('score').textContent=score;
+  document.getElementById('level').textContent=level;
+  document.getElementById('best').textContent=best;
+  const h=['','❤️','❤️❤️','❤️❤️❤️'];
+  document.getElementById('lives').textContent=h[Math.max(0,Math.min(3,lives))];
+}
+
+const keys={};
+document.addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if(e.key===' '){ if(launching) launchBall(); e.preventDefault(); }
+});
+document.addEventListener('keyup',e=>{keys[e.key]=false;});
+
+C.addEventListener('mousemove',e=>{
+  const rect=C.getBoundingClientRect();
+  const mx=e.clientX-rect.left;
+  paddle.x=mx-paddle.w/2;
+  paddle.x=Math.max(0,Math.min(W-paddle.w,paddle.x));
+});
+C.addEventListener('click',()=>{ if(launching) launchBall(); });
+C.addEventListener('touchmove',e=>{
+  const rect=C.getBoundingClientRect();
+  paddle.x=e.touches[0].clientX-rect.left-paddle.w/2;
+  paddle.x=Math.max(0,Math.min(W-paddle.w,paddle.x));
+  e.preventDefault();
+},{passive:false});
+C.addEventListener('touchend',()=>{ if(launching) launchBall(); });
+
+function startGame(){
+  document.getElementById('overlay').style.display='none';
+  initGame(1);
+  running=true;
+  cancelAnimationFrame(af);
+  tick();
+}
+
+document.getElementById('startBtn').onclick=startGame;
+</script>
+</body>
+</html>
